@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 
+// One intentionally restrained interaction ripple keeps the reflector inexpensive on every frame.
+const RIPPLE_COUNT = 1;
+
 export function createWinterWater({ textureWidth = 1024, textureHeight = 1024, multisample = 4 } = {}) {
   const geometry = new THREE.CircleGeometry(30, 96);
 
@@ -17,6 +20,9 @@ export function createWinterWater({ textureWidth = 1024, textureHeight = 1024, m
       uHorizonColor: { value: new THREE.Color('#192f44') },
       uIceHighlight: { value: new THREE.Color('#8be0ff') },
       uCameraPos: { value: new THREE.Vector3() },
+      uRippleCenters: { value: Array.from({ length: RIPPLE_COUNT }, () => new THREE.Vector2(999, 999)) },
+      uRippleStarts: { value: Array.from({ length: RIPPLE_COUNT }, () => -100) },
+      uRippleStrengths: { value: Array.from({ length: RIPPLE_COUNT }, () => 0) },
     },
     vertexShader: /* glsl */ `
       uniform mat4 textureMatrix;
@@ -45,6 +51,9 @@ export function createWinterWater({ textureWidth = 1024, textureHeight = 1024, m
       uniform vec3 uHorizonColor;
       uniform vec3 uIceHighlight;
       uniform vec3 uCameraPos;
+      uniform vec2 uRippleCenters[${RIPPLE_COUNT}];
+      uniform float uRippleStarts[${RIPPLE_COUNT}];
+      uniform float uRippleStrengths[${RIPPLE_COUNT}];
 
       varying vec4 vUv;
       varying vec3 vWorldPos;
@@ -66,12 +75,31 @@ export function createWinterWater({ textureWidth = 1024, textureHeight = 1024, m
         return h;
       }
 
+      float interactionRipples(vec2 p, float t) {
+        float h = 0.0;
+        for (int i = 0; i < ${RIPPLE_COUNT}; i++) {
+          float age = t - uRippleStarts[i];
+          float rippleLife = step(0.0, age) * (1.0 - step(4.8, age));
+          float radius = age * 1.72;
+          float d = length(p - uRippleCenters[i]);
+          float ring = sin((d - radius) * 18.0);
+          float envelope = exp(-pow((d - radius) * 3.0, 2.0));
+          float fade = 1.0 - smoothstep(2.5, 4.8, age);
+          h += ring * envelope * fade * uRippleStrengths[i] * rippleLife;
+        }
+        return h;
+      }
+
       vec3 computeRippleNormal(vec2 p, float t) {
         float eps = 0.025;
         float hL = waveHeight(p - vec2(eps, 0.0), t);
         float hR = waveHeight(p + vec2(eps, 0.0), t);
         float hD = waveHeight(p - vec2(0.0, eps), t);
         float hU = waveHeight(p + vec2(0.0, eps), t);
+        hL += interactionRipples(p - vec2(eps, 0.0), t);
+        hR += interactionRipples(p + vec2(eps, 0.0), t);
+        hD += interactionRipples(p - vec2(0.0, eps), t);
+        hU += interactionRipples(p + vec2(0.0, eps), t);
         float strength = 0.055;
         return normalize(vec3((hL - hR) * strength / eps, 1.0, (hD - hU) * strength / eps));
       }

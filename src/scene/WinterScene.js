@@ -86,6 +86,12 @@ export class WinterScene {
     this.easedPointer = new THREE.Vector2(0, 0);
     this.pointerInside = false;
 
+    // The most recent click/tap point is passed to the water shader as an expanding ring.
+    this.waterRippleCursor = 0;
+    this.waterRaycaster = new THREE.Raycaster();
+    this.waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.0218);
+    this.waterHitPoint = new THREE.Vector3();
+
     // Hover wireframe & raycasting
     this.raycaster = new THREE.Raycaster();
     this.buildingMeshes = [];
@@ -481,10 +487,12 @@ export class WinterScene {
     this._onResize = this._onResize.bind(this);
     this._onPointerMove = this._onPointerMove.bind(this);
     this._onPointerLeave = this._onPointerLeave.bind(this);
+    this._onPointerDown = this._onPointerDown.bind(this);
 
     window.addEventListener('resize', this._onResize);
     this.canvas.addEventListener('pointermove', this._onPointerMove, { passive: true });
     this.canvas.addEventListener('pointerleave', this._onPointerLeave);
+    this.canvas.addEventListener('pointerdown', this._onPointerDown, { passive: true });
   }
 
   _onResize() {
@@ -529,6 +537,25 @@ export class WinterScene {
       this.hoveredFeatureName = '';
       this.onHoverBuilding?.(false, '');
     }
+  }
+
+  _onPointerDown(e) {
+    if (this.reducedMotion || !this.water?.material?.uniforms) return;
+
+    const ndc = new THREE.Vector2(
+      (e.clientX / Math.max(this.width, 1)) * 2 - 1,
+      -(e.clientY / Math.max(this.height, 1)) * 2 + 1
+    );
+    this.waterRaycaster.setFromCamera(ndc, this.camera);
+    if (!this.waterRaycaster.ray.intersectPlane(this.waterPlane, this.waterHitPoint)) return;
+    if (this.waterHitPoint.lengthSq() > 196) return;
+
+    const uniforms = this.water.material.uniforms;
+    const slot = this.waterRippleCursor;
+    uniforms.uRippleCenters.value[slot].set(this.waterHitPoint.x, this.waterHitPoint.z);
+    uniforms.uRippleStarts.value[slot] = this.elapsed;
+    uniforms.uRippleStrengths.value[slot] = e.pointerType === 'touch' ? 1.0 : 0.72;
+    this.waterRippleCursor = (slot + 1) % uniforms.uRippleStarts.value.length;
   }
 
   setStage(index) {
@@ -645,6 +672,12 @@ export class WinterScene {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(this.width, this.height, false);
       this.composer.setSize(this.width, this.height);
+      // Keep the OutputPass active so the scene retains its calibrated exposure and contrast.
+      // Only the costly bloom and scene-resolution work are reduced on slower devices.
+      this.bloomPass.enabled = false;
+      this.keyLight.shadow.mapSize.set(512, 512);
+      this.keyLight.shadow.map?.dispose();
+      this.water?.getRenderTarget?.().setSize(512, 512);
       if (this.snowfall) {
         this.snowfall.geometry.setDrawRange(0, Math.min(500, this.snowfall.geometry.attributes.position.count));
       }
@@ -726,18 +759,15 @@ export class WinterScene {
     if (this.snowfall?.material?.uniforms) {
       this.snowfall.material.uniforms.uTime.value = this.elapsed;
       this.snowfall.material.uniforms.uMotionFactor.value = this.reducedMotion ? 0.12 : 1.0;
-      this.snowfall.material.uniforms.uOpacityScale.value = this.reducedMotion ? 0.55 : 1.0;
+      this.snowfall.material.uniforms.uOpacityScale.value = this.reducedMotion ? 0.55 : 1.14;
+      this.snowfall.material.uniforms.uPointerWind.value.copy(this.easedPointer);
     }
 
     // 5. Update SVG architectural guides aligned with hovered 3D bounds
     this.guides?.update(dt, this.camera, this.width, this.height);
 
-    // 6. Render scene + restrained bloom
-    if (this.qualityTier === 'low') {
-      this.renderer.render(this.scene, this.camera);
-    } else {
-      this.composer.render();
-    }
+    // 6. Always use the composer: OutputPass keeps color/exposure stable across quality tiers.
+    this.composer.render();
   }
 
   _startLoop() {
@@ -756,6 +786,7 @@ export class WinterScene {
     window.removeEventListener('resize', this._onResize);
     this.canvas.removeEventListener('pointermove', this._onPointerMove);
     this.canvas.removeEventListener('pointerleave', this._onPointerLeave);
+    this.canvas.removeEventListener('pointerdown', this._onPointerDown);
     this.water?.dispose();
     this.composer?.dispose();
     this.renderer?.dispose();

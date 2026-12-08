@@ -49,6 +49,7 @@ export function createSnowfallSystem(totalCount = 1400) {
       uAreaSize: { value: new THREE.Vector3(areaX, areaY, areaZ) },
       uMotionFactor: { value: 1.0 },
       uOpacityScale: { value: 1.0 },
+      uPointerWind: { value: new THREE.Vector2() },
     },
     vertexShader: /* glsl */ `
       attribute float aScale;
@@ -59,6 +60,7 @@ export function createSnowfallSystem(totalCount = 1400) {
       uniform float uPixelRatio;
       uniform vec3 uAreaSize;
       uniform float uMotionFactor;
+      uniform vec2 uPointerWind;
 
       varying float vAlpha;
       varying float vLayer;
@@ -76,6 +78,11 @@ export function createSnowfallSystem(totalCount = 1400) {
         float swayPhase = t * (0.45 + aLayer * 0.18) + aSeed.x;
         pos.x += sin(swayPhase) * (0.14 + aLayer * 0.09) + aSeed.z * 0.08 * sin(t * 0.22 + aSeed.x);
         pos.z += cos(swayPhase * 0.83) * (0.11 + aLayer * 0.07);
+
+        // Pointer movement gently pushes nearer flakes, giving the weather a tangible depth cue.
+        float windDepth = 0.08 + aLayer * 0.12;
+        pos.x += uPointerWind.x * windDepth;
+        pos.z -= uPointerWind.y * windDepth * 0.6;
 
         // Wrap horizontally to stay centered around pavilion
         pos.x = mod(pos.x + uAreaSize.x * 0.5, uAreaSize.x) - uAreaSize.x * 0.5;
